@@ -29,6 +29,7 @@ internal object ApkUpdater {
     private var pendingInstallVersion: String? = null
 
     fun checkOnStartup(activity: NativeActivity, openUrl: (String) -> Unit) {
+        if (activity.packageName.endsWith(".preview")) return
         if (!startupChecked.compareAndSet(false, true)) return
         val prefs = activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         activity.lifecycleScope.launch {
