@@ -3095,6 +3095,8 @@ export class AppServerHost {
       await this.#closeAdapters();
       this.#unregisterDelegationApi?.();
       this.#unregisterDelegationApi = undefined;
+      this.#unsubscribeDelegatedThreadActivity();
+      this.#unsubscribeDelegatedThreadActivity = () => {};
       this.#unsubscribeOfficialState?.();
       this.#unsubscribeOfficialState = undefined;
       if (this.#options.closeMappingStoreOnExit !== false) {
@@ -3241,6 +3243,8 @@ export class AppServerHost {
       await seatBackfill;
       this.#unregisterDelegationApi?.();
       this.#unregisterDelegationApi = undefined;
+      this.#unsubscribeDelegatedThreadActivity();
+      this.#unsubscribeDelegatedThreadActivity = () => {};
       this.#unsubscribeOfficialState?.();
       this.#unsubscribeOfficialState = undefined;
       if (this.#options.closeMappingStoreOnExit !== false) {
@@ -4829,7 +4833,18 @@ export class AppServerHost {
     if (this.#options.externalOnly) {
       this.#observeOfficialUsage(input.value, Date.now());
       await this.#observeDeletedProject(input.value);
+      const beforeNativePending = this.#options.delegatedThreadActivity
+        ? this.#client.pendingNativeInteractionThreadIds()
+        : undefined;
       this.#client.observeNativeMessage(input.value);
+      if (beforeNativePending) {
+        for (const pendingThreadId of new Set([
+          ...beforeNativePending,
+          ...this.#client.pendingNativeInteractionThreadIds(),
+        ])) {
+          this.#syncOfficialDelegatedActivity(pendingThreadId);
+        }
+      }
       if (this.#nativeIdleRelease) {
         observeOfficialOutputForIdleRelease(this.#nativeIdleRelease, input.value);
       }
@@ -6766,6 +6781,7 @@ export class AppServerHost {
     } finally {
       this.#pendingOfficialDelegationThreads.delete(threadId);
       this.#pendingOfficialTerminalStatuses.delete(threadId);
+      this.#syncOfficialDelegatedActivity(threadId);
     }
   }
 
@@ -7858,7 +7874,7 @@ export class AppServerHost {
     for (const entry of this.#officialPendingInteractionKinds.values()) {
       if (entry.threadId === threadId) return entry.kind;
     }
-    return undefined;
+    return this.#client.nativePendingInteractionKind(threadId);
   }
 
   /** Publish this Host's live official delegated-child state for sibling Host connections. */
