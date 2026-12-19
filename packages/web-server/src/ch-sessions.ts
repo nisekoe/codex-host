@@ -509,8 +509,15 @@ export class ChSessions {
     if (view.hasMoreHistory) {
       this.messageSearch.mergeSession(id, messages, threadRecencyMs(row), metadata);
     } else {
-      this.messageSearch.replaceSession(id, messages, threadRecencyMs(row), metadata);
-      this.fullyIndexedSessions.add(id);
+      const synced = this.messageSearch.replaceSession(
+        id,
+        messages,
+        threadRecencyMs(row),
+        metadata,
+      );
+      if (synced) {
+        this.fullyIndexedSessions.add(id);
+      }
     }
   }
 
@@ -556,8 +563,11 @@ export class ChSessions {
       }
       if (!isLive()) return;
       this.syncMessageSearch(view);
-      if (!view.hasMoreHistory && isLive()) {
-        this.fullyIndexedSessions.add(id);
+      if (view.hasMoreHistory) {
+        throw new RpcError(
+          "session/find-incomplete",
+          "Session history exceeded the on-demand search pagination limit.",
+        );
       }
     })().finally(() => {
       if (this.indexingSessions.get(id) === run) {
