@@ -58,6 +58,7 @@ import { HandoffDivider } from "./HandoffDivider.tsx";
 import { HandoffHistory } from "./HandoffHistory.tsx";
 import { HandoffModal } from "./HandoffModal.tsx";
 import { useNearViewport } from "./near-viewport.ts";
+import { ChatFindBar, useChatFind } from "./find/ChatFindBar.tsx";
 import css from "./ChatView.module.css";
 
 declare module "@deepseek-ai/dsh-session-projection/types" {
@@ -664,8 +665,22 @@ export function ChatView({
     completeViewRequest,
   ]);
 
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const find = useChatFind({
+    sessionId,
+    openState,
+    hasMore,
+    firstSeq,
+    renderedCount: visibleEntries.length,
+    scopeRef: frameRef,
+    columnRef: scroll.columnRef,
+    loadThrough,
+    flushTailHydration,
+  });
+
   return (
-    <div className={css.frame}>
+    <div ref={frameRef} className={css.frame} data-chat-find-scope="">
+      <ChatFindBar find={find} t={t} />
       {scroll.initialized && (
         <TurnNavigator
           items={railItems}

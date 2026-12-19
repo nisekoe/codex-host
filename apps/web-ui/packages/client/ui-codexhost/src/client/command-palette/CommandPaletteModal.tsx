@@ -65,6 +65,7 @@ export interface MessageBodySearchHit {
   readonly snippet: string;
   readonly role?: "user" | "assistant";
   readonly messageId?: string;
+  readonly seq?: number;
   readonly matchKind?: "message";
   readonly sessionTitle?: string;
   readonly archived?: boolean;
@@ -481,6 +482,7 @@ export function CommandPaletteModal({
         archived: hit.archived === true || archivedSet.has(hit.sessionId),
         ...(hit.role !== undefined ? { role: hit.role } : {}),
         ...(hit.messageId !== undefined ? { messageId: hit.messageId } : {}),
+        ...(typeof hit.seq === "number" ? { seq: hit.seq } : {}),
         ...(updatedAt !== undefined ? { updatedAt } : {}),
         ...(harness?.id ? { harnessId: harness.id, harnessName: harness.name } : {}),
       };
@@ -595,8 +597,15 @@ export function CommandPaletteModal({
           const targetQuery = normalizedQuery;
           const targetSnippet = item.source.snippet;
           const targetMessageId = item.source.messageId;
+          const targetSeq = item.source.seq;
           openSession(targetSessionId, item.source.archived, () => {
-            locateAndHighlightMessage(targetSessionId, targetQuery, targetSnippet, targetMessageId);
+            locateAndHighlightMessage(
+              targetSessionId,
+              targetQuery,
+              targetSnippet,
+              targetMessageId,
+              targetSeq,
+            );
           });
           break;
         }
