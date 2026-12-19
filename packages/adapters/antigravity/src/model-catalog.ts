@@ -371,24 +371,70 @@ export interface AntigravityAcpEffectiveModelState {
   availableThinkingOptions?: HarnessThinkingOption[];
 }
 
+function normalizeAcpEffortLabel(id: HarnessThinkingOptionId, rawName: string): string {
+  const trimmed = rawName.trim();
+  if (id === "xhigh" && /^extra(?:\s+high)?$/iu.test(trimmed)) {
+    return EFFORT_LABELS.get("xhigh") ?? "XHigh";
+  }
+  return trimmed || EFFORT_LABELS.get(id) || id;
+}
+
+function inferModelEffortsFromAvailable(
+  rawValue: string,
+  modelId: string,
+  name: string,
+  availableModels: readonly AntigravityAcpAvailableModel[],
+  baseIdsWithVariants: ReadonlySet<string>,
+): HarnessThinkingOptionId[] | undefined {
+  const trimmedRaw = rawValue.trim();
+  const trimmedName = name.trim();
+  const isBakedInChoice =
+    (!baseIdsWithVariants.has(modelId) &&
+      Boolean(safeSplitAntigravityModelAndEffort(modelId)?.effort)) ||
+    (!baseIdsWithVariants.has(trimmedRaw) &&
+      Boolean(safeSplitAntigravityModelAndEffort(trimmedRaw)?.effort)) ||
+    (trimmedName !== "" && stripEffortLabel(trimmedName) !== trimmedName);
+  if (isBakedInChoice) {
+    return [];
+  }
+  const groupEntries = availableModels.filter(
+    (entry) => catalogEntryBaseId(entry, baseIdsWithVariants) === modelId,
+  );
+  if (groupEntries.length === 0) return undefined;
+  const offered = collectGroupEfforts(groupEntries, modelId, baseIdsWithVariants);
+  return [...EFFORT_LABELS.keys()].flatMap((effort) => {
+    const id = effort as HarnessThinkingOptionId;
+    return offered.has(id) ? [id] : [];
+  });
+}
+
 export function parseAntigravityAcpModelCatalog(
   availableModels: readonly AntigravityAcpAvailableModel[],
   configOptions: readonly AntigravityAcpConfigOption[] = [],
 ): HarnessModelCatalog {
   const modelOption = configOptions.find(({ id }) => id === "model");
   const thoughtOption = configOptions.find(({ id }) => id === "thought_level");
-  const thinkingOptions = (thoughtOption?.options ?? []).map(({ value, name }) => ({
-    id: harnessThinkingOptionIdSchema.parse(value),
-    label: name,
-  }));
+  const activeThinkingOptions = (thoughtOption?.options ?? []).map(({ value, name }) => {
+    const id = harnessThinkingOptionIdSchema.parse(value);
+    return {
+      id,
+      label: normalizeAcpEffortLabel(id, name),
+    };
+  });
   const canonicalChoices = modelOption
     ? buildCanonicalAcpChoiceMap(modelOption.options, availableModels)
     : undefined;
   const listed =
     modelOption?.options.map(({ value, name }) => ({
+      rawValue: value,
       modelId: canonicalChoices?.get(value) ?? value,
       name,
-    })) ?? availableModels;
+    })) ??
+    availableModels.map(({ modelId, name }) => ({
+      rawValue: modelId,
+      modelId,
+      name,
+    }));
   const first = listed[0];
   if (!first) throw new Error("Antigravity ACP returned no usable Models");
   const currentChoice = modelOption?.options.find(
@@ -398,21 +444,81 @@ export function parseAntigravityAcpModelCatalog(
     ? (canonicalChoices?.get(modelOption.currentValue) ??
       canonicalModelIdForAcpChoice(modelOption.currentValue, currentChoice?.name, availableModels))
     : first.modelId;
+
+  const hasConfig = Boolean(modelOption || thoughtOption);
+  const baseIdsWithVariants = hasConfig
+    ? collectCatalogBaseIds(availableModels)
+    : new Set<string>();
+  const inferredByIndex = listed.map(({ rawValue, modelId, name }) => {
+    if (modelId === currentModelId && thoughtOption) {
+      return activeThinkingOptions.map(({ id }) => id);
+    }
+    if (baseIdsWithVariants.size === 0) return undefined;
+    return inferModelEffortsFromAvailable(
+      rawValue,
+      modelId,
+      name,
+      availableModels,
+      baseIdsWithVariants,
+    );
+  });
+  const completePerModelThinking =
+    hasConfig && baseIdsWithVariants.size > 0 && inferredByIndex.every((ids) => ids !== undefined);
+
+  const thinkingById = new Map<HarnessThinkingOptionId, HarnessThinkingOption>();
+  for (const option of activeThinkingOptions) {
+    thinkingById.set(option.id, option);
+  }
+  for (const ids of inferredByIndex) {
+    for (const id of ids ?? []) {
+      if (!thinkingById.has(id)) {
+        thinkingById.set(id, { id, label: EFFORT_LABELS.get(id) ?? id });
+      }
+    }
+  }
+  const orderedKnownIds = [...EFFORT_LABELS.keys()].filter((effort) =>
+    thinkingById.has(effort as HarnessThinkingOptionId),
+  ) as HarnessThinkingOptionId[];
+  const extraActiveIds = activeThinkingOptions
+    .map(({ id }) => id)
+    .filter((id) => !EFFORT_LABELS.has(id));
+  const thinkingOptions =
+    baseIdsWithVariants.size > 0
+      ? [...orderedKnownIds, ...extraActiveIds].map((id) => thinkingById.get(id)!)
+      : activeThinkingOptions;
+
+  const defaultThinkingOptionId =
+    thoughtOption && activeThinkingOptions.some(({ id }) => id === thoughtOption.currentValue)
+      ? harnessThinkingOptionIdSchema.parse(thoughtOption.currentValue)
+      : completePerModelThinking
+        ? thinkingOptions.at(-1)?.id
+        : undefined;
+
   return harnessModelCatalogSchema.parse({
-    models: listed.map(({ modelId, name }) => ({
-      ref: { id: modelId },
-      label: name,
-      resolvedModelLabel: name,
-      ...(modelId === currentModelId && thinkingOptions.length > 0
-        ? { supportedThinkingOptionIds: thinkingOptions.map(({ id }) => id) }
-        : {}),
-    })),
+    models: listed.map(({ modelId, name }, index) => {
+      const inferred = inferredByIndex[index];
+      let supportedThinkingOptionIds: HarnessThinkingOptionId[] | undefined;
+      if (completePerModelThinking) {
+        supportedThinkingOptionIds = thinkingOptions.length > 0 ? (inferred ?? []) : undefined;
+      } else if (modelId === currentModelId) {
+        supportedThinkingOptionIds =
+          activeThinkingOptions.length > 0 ? activeThinkingOptions.map(({ id }) => id) : undefined;
+      } else if (inferred !== undefined && thinkingOptions.length > 0) {
+        supportedThinkingOptionIds = inferred;
+      }
+      return {
+        ref: { id: modelId },
+        label: name,
+        resolvedModelLabel: name,
+        ...(supportedThinkingOptionIds !== undefined ? { supportedThinkingOptionIds } : {}),
+      };
+    }),
     defaultModel: { id: currentModelId },
     thinkingOptions,
-    ...(thoughtOption && thinkingOptions.some(({ id }) => id === thoughtOption.currentValue)
-      ? { defaultThinkingOptionId: thoughtOption.currentValue }
+    ...(defaultThinkingOptionId ? { defaultThinkingOptionId } : {}),
+    ...(hasConfig && !completePerModelThinking
+      ? { thinkingOptionsScope: "activeModel" as const }
       : {}),
-    ...(modelOption || thoughtOption ? { thinkingOptionsScope: "activeModel" as const } : {}),
   });
 }
 
@@ -443,10 +549,13 @@ export function readAcpEffectiveModelState(
     currentChoice?.name ??
     catalog?.models.find(({ ref }) => ref.id === effectiveModel?.id)?.resolvedModelLabel;
   const availableThinkingOptions = thought
-    ? thought.options.map(({ value, name }) => ({
-        id: harnessThinkingOptionIdSchema.parse(value),
-        label: name,
-      }))
+    ? thought.options.map(({ value, name }) => {
+        const id = harnessThinkingOptionIdSchema.parse(value);
+        return {
+          id,
+          label: normalizeAcpEffortLabel(id, name),
+        };
+      })
     : configOptions !== undefined
       ? []
       : antigravityAvailableThinkingOptions(catalog, effectiveModel);

@@ -235,6 +235,103 @@ describe("Antigravity model catalog", () => {
     expect(updatedCatalog.defaultThinkingOptionId).toBeUndefined();
     expect(updatedCatalog.thinkingOptionsScope).toBe("activeModel");
   });
+  it("derives exact per-model thinking efforts from ACP availableModels and normalizes Extra to XHigh", () => {
+    const liveAvailable = [
+      { modelId: "gemini-4-neon-high", name: "Gemini Neon (High)" },
+      { modelId: "gemini-4-neon-xhigh", name: "Gemini Neon (XHigh)" },
+      { modelId: "gemini-4-neon-medium", name: "Gemini Neon (Medium)" },
+      { modelId: "gemini-4-neon-low", name: "Gemini Neon (Low)" },
+      { modelId: "gemini-4-carbon-medium", name: "Gemini Carbon (Medium)" },
+      { modelId: "gemini-4-carbon-high", name: "Gemini Carbon (High)" },
+      { modelId: "gemini-4-carbon-low", name: "Gemini Carbon (Low)" },
+      { modelId: "gemini-helium-high", name: "Gemini Helium (High)" },
+      { modelId: "gemini-helium-xhigh", name: "Gemini Helium (XHigh)" },
+      { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+    ];
+    const acpOnHelium: AntigravityAcpConfigOption[] = [
+      {
+        id: "model",
+        name: "Model",
+        currentValue: "gemini-helium",
+        options: [
+          { value: "gemini-4-neon", name: "Gemini Neon" },
+          { value: "gemini-4-carbon", name: "Gemini Carbon" },
+          { value: "gemini-helium", name: "Gemini Helium" },
+          { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thinking Level",
+        currentValue: "xhigh",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+          { value: "xhigh", name: "Extra" },
+        ],
+      },
+    ];
+    const catalogOnHelium = parseAntigravityAcpModelCatalog(liveAvailable, acpOnHelium);
+    expect(catalogOnHelium.thinkingOptionsScope).toBeUndefined();
+    expect(catalogOnHelium.thinkingOptions).toEqual([
+      { id: "low", label: "Low" },
+      { id: "medium", label: "Medium" },
+      { id: "high", label: "High" },
+      { id: "xhigh", label: "XHigh" },
+    ]);
+    expect(catalogOnHelium.models.map((m) => [m.ref.id, m.supportedThinkingOptionIds])).toEqual([
+      ["gemini-4-neon", ["low", "medium", "high", "xhigh"]],
+      ["gemini-4-carbon", ["low", "medium", "high"]],
+      ["gemini-helium", ["low", "medium", "high", "xhigh"]],
+      ["gemini-pro-orchestrator-neon", []],
+    ]);
+    expect(readAcpEffectiveModelState(acpOnHelium, catalogOnHelium, liveAvailable)).toMatchObject({
+      effectiveModel: { id: "gemini-helium" },
+      effectiveThinkingOptionId: "xhigh",
+      availableThinkingOptions: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+        { id: "xhigh", label: "XHigh" },
+      ],
+    });
+
+    // Even when active model is Carbon (no xhigh) or Orchestrator (no thought_level at all),
+    // Neon and Helium still retain XHigh in the catalog without smearing onto Orchestrator.
+    const acpOnCarbon: AntigravityAcpConfigOption[] = [
+      { ...acpOnHelium[0]!, currentValue: "gemini-4-carbon" },
+      {
+        id: "thought_level",
+        name: "Thinking Level",
+        currentValue: "high",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ];
+    const catalogOnCarbon = parseAntigravityAcpModelCatalog(liveAvailable, acpOnCarbon);
+    expect(catalogOnCarbon.thinkingOptions).toContainEqual({ id: "xhigh", label: "XHigh" });
+    expect(
+      catalogOnCarbon.models.find((m) => m.ref.id === "gemini-4-neon")?.supportedThinkingOptionIds,
+    ).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(
+      catalogOnCarbon.models.find((m) => m.ref.id === "gemini-pro-orchestrator-neon")
+        ?.supportedThinkingOptionIds,
+    ).toEqual([]);
+
+    const acpOnOrchestrator: AntigravityAcpConfigOption[] = [
+      { ...acpOnHelium[0]!, currentValue: "gemini-pro-orchestrator-neon" },
+    ];
+    const catalogOnOrchestrator = parseAntigravityAcpModelCatalog(liveAvailable, acpOnOrchestrator);
+    expect(catalogOnOrchestrator.thinkingOptionsScope).toBeUndefined();
+    expect(
+      catalogOnOrchestrator.models.find((m) => m.ref.id === "gemini-helium")
+        ?.supportedThinkingOptionIds,
+    ).toEqual(["high", "xhigh"]);
+  });
   it("resolves colon-delimited, grouped, and baked-in ACP model choices safely", () => {
     const groupedOptions = [
       { value: "gemini-4-neon-·-150agy", name: "Gemini 4 Neon · 150agy" },

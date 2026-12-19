@@ -435,4 +435,117 @@ describe("ModelDirectoryResolver per-session catalog isolation", () => {
 
     for (const dispose of disposers) dispose();
   });
+
+  it("refreshes the bound session catalog automatically after switching models in a non-blank session", async () => {
+    const sessionId = SessionId("thread-switch-1");
+    let activeModel = "gemini-helium";
+    const heliumCatalog: ModelCatalog = {
+      default: { provider: "antigravity", model: "gemini-helium", reasoningEffort: "xhigh" },
+      groups: [
+        {
+          id: "antigravity",
+          name: "Antigravity CLI",
+          models: [
+            {
+              id: "gemini-helium",
+              name: "Gemini Helium",
+              reasoning: {
+                efforts: [
+                  { id: "high", name: "High" },
+                  { id: "xhigh", name: "XHigh" },
+                ],
+                defaultEffort: "xhigh",
+              },
+            },
+            {
+              id: "gemini-4-carbon",
+              name: "Gemini Carbon",
+              reasoning: {
+                efforts: [{ id: "high", name: "High" }],
+                defaultEffort: "high",
+              },
+            },
+          ],
+        },
+      ],
+      routableProviders: ["antigravity"],
+      failures: [],
+      notInstalled: [],
+    };
+    const carbonCatalog: ModelCatalog = {
+      ...heliumCatalog,
+      default: { provider: "antigravity", model: "gemini-4-carbon", reasoningEffort: "high" },
+    };
+    const modelCatalog = vi.fn(async (request?: { sessionId?: SessionId }) => ({
+      ok: true as const,
+      value:
+        request?.sessionId === sessionId && activeModel === "gemini-4-carbon"
+          ? carbonCatalog
+          : heliumCatalog,
+    }));
+    const projection = createSnapshotStore<ModelSelectionProjection | undefined>({
+      lastUsed: { provider: "antigravity", model: "gemini-helium", reasoningEffort: "xhigh" },
+      next: { provider: "antigravity", model: "gemini-helium", reasoningEffort: "xhigh" },
+    });
+    const disposers: Array<() => void> = [];
+    const binding = {
+      session: {
+        getSnapshot: () => ({ blank: false }),
+        projections: { faceOf: () => projection },
+      },
+    };
+    const ctx = new Context();
+    Object.assign(ctx, {
+      sessions: {
+        scope: (id: SessionId) =>
+          id === sessionId
+            ? {
+                effect: (fn: () => () => void) => {
+                  disposers.push(fn());
+                },
+              }
+            : undefined,
+        binding: (id: SessionId) => (id === sessionId ? binding : undefined),
+        subagentAddress: () => undefined,
+      },
+      remote: {
+        $on: () => () => {},
+        session: {
+          modelCatalog,
+          selectModel: vi.fn(
+            async (req: { provider: string; model: string; reasoningEffort?: string }) => {
+              activeModel = req.model;
+              const next = { provider: req.provider, model: req.model, reasoningEffort: "high" };
+              projection.set({ lastUsed: next, next });
+              return { ok: true as const, value: undefined };
+            },
+          ),
+        },
+      },
+      effect: () => () => {},
+    });
+
+    const resolver = new ModelDirectoryResolver(ctx);
+    const dir = resolver.directoryFor(sessionId);
+    await dir.load();
+    const sessionCallsBefore = modelCatalog.mock.calls.filter(
+      ([arg]) => arg?.sessionId === sessionId,
+    ).length;
+
+    const res = await dir.select({ provider: "antigravity", model: "gemini-4-carbon" });
+    expect(res.ok).toBe(true);
+    await dir.load();
+
+    const sessionCallsAfter = modelCatalog.mock.calls.filter(
+      ([arg]) => arg?.sessionId === sessionId,
+    ).length;
+    expect(sessionCallsAfter).toBeGreaterThan(sessionCallsBefore);
+    expect(dir.store.getSnapshot().current).toEqual({
+      provider: "antigravity",
+      model: "gemini-4-carbon",
+      reasoningEffort: "high",
+    });
+
+    for (const dispose of disposers) dispose();
+  });
 });
