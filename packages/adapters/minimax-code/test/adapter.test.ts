@@ -1004,7 +1004,9 @@ test("does not restart the idle window for non-progress updates", async () => {
 test("does not let a previous Turn's background Subagent updates extend the idle window", async () => {
   await adapter.close();
   adapter = new MiniMaxCodeAdapter({ ...process.env, MINIMAX_DATA_DIR: data }, launcher, {
-    promptIdleTimeoutMs: 400,
+    // The spawn fixture writes several SQLite rows before the first prompt returns. Keep
+    // startup headroom here so the assertion below exercises the second Turn's idle boundary.
+    promptIdleTimeoutMs: 2_000,
   });
   const session = value(await adapter.open({ kind: "create", cwd }));
   const outputs = session.outputs[Symbol.asyncIterator]();
@@ -1027,7 +1029,7 @@ test("does not let a previous Turn's background Subagent updates extend the idle
     }),
   );
   await session.close();
-}, 3_000);
+}, 5_000);
 
 test("keeps active cancellation independent of the idle timer", async () => {
   await adapter.close();
