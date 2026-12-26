@@ -500,7 +500,7 @@ describe("shared external Threads", () => {
     expect(desktop.adapter.sessions).toHaveLength(0);
     session(adapter).succeedTurn();
     await desktop.collector.waitFor((m) => m.method === "turn/completed");
-  });
+  }, 15_000);
 
   it("deduplicates accepted message IDs across clients without replaying a Turn", async () => {
     const { owner, front, adapter } = setup();

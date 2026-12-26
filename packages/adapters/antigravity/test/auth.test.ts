@@ -1241,7 +1241,9 @@ describe("AntigravityAuthController 6-step switch & zero-PTY login", () => {
           expect(killedSignals).toEqual(["SIGTERM", "SIGKILL"]);
           expect(keyring.items.get(liveKey)).toBeDefined();
         },
-        { timeout: 2_000 },
+        // Full-suite scheduling can delay the unref'ed timeout callbacks. Keep the
+        // assertion window generous while preserving the 40ms timeout semantics.
+        { timeout: 10_000 },
       );
       expect(decodeAntigravityKeyringPayload(keyring.items.get(liveKey)!)).toEqual(originalPayload);
 
